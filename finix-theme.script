@@ -62,6 +62,15 @@ total_text_width = char_f_w + char_a_w + char_s_w + char_t_w + space_w
                  + char_i_w + char_n_w + char_i_w + char_t_w + space_w
                  + char_n_w + char_i_w + char_x_w;
 
+// init_nix_width: width of "init nix" (chars after the leading "f")
+init_nix_width = char_i_w + char_n_w + char_i_w + char_t_w + space_w
+               + char_n_w + char_i_w + char_x_w;
+// nix_width: width of trailing "nix"
+nix_width = char_n_w + char_i_w + char_x_w;
+// finix_width: final composition text width
+finix_width = char_f_w + char_i_w + char_n_w + char_i_w + char_x_w;
+
+// Initial centered composition (used before text fades in)
 combined_width = logo_size + logo_text_gap + total_text_width;
 logo_x = screen_center_x - combined_width / 2;
 logo_y = screen_center_y - logo_size / 2;
@@ -135,12 +144,40 @@ logo_morph_start = 4.0;
 logo_morph_duration = 1.5;
 text_appear_time = 0.5;
 text_transform_start = 2.0;
-phase = 0;
+
+// ===== LAYOUT EXTENT =====
+// Returns the width (from leftmost char to right edge of rightmost visible char)
+// of the text at the given phase/progress. Used to recenter the whole composition.
+fun get_text_extent(phase_id, progress) {
+    if (phase_id == 2) {
+        orig_offset = char_f_w + char_a_w + char_s_w + char_t_w + space_w;
+        target_offset = char_f_w;
+        smooth = ease_in_out(progress);
+        current_offset = orig_offset - (orig_offset - target_offset) * smooth;
+        return current_offset + init_nix_width;
+    }
+    else if (phase_id == 3) {
+        return char_f_w + init_nix_width;
+    }
+    else if (phase_id == 4) {
+        fi_width = char_f_w + char_i_w;
+        orig_nix_offset = fi_width + char_n_w + char_i_w + char_t_w + space_w;
+        target_nix_offset = fi_width;
+        smooth = ease_in_out(progress);
+        current_offset = orig_nix_offset - (orig_nix_offset - target_nix_offset) * smooth;
+        return current_offset + nix_width;
+    }
+    else if (phase_id == 5) {
+        return finix_width;
+    }
+    // phases 0 and 1: full text (chars don't move during ast fade)
+    return total_text_width;
+}
 
 // ===== POSITION UPDATE FUNCTION =====
-fun update_text_positions(phase_id, progress) {
+fun update_text_positions(phase_id, progress, sx) {
     if (phase_id == 0) {
-        x_pos = start_x;
+        x_pos = sx;
         for (idx = 0; idx < 13; idx++) {
             text_sprites[idx].SetX(x_pos);
             text_sprites[idx].SetOpacity(1.0);
@@ -148,23 +185,35 @@ fun update_text_positions(phase_id, progress) {
         }
     }
     else if (phase_id == 1) {
+        x_pos = sx;
+        for (idx = 0; idx < 13; idx++) {
+            text_sprites[idx].SetX(x_pos);
+            x_pos += char_widths[idx];
+        }
         opacity_ast = 1.0 - progress;
         text_sprites[1].SetOpacity(opacity_ast);
         text_sprites[2].SetOpacity(opacity_ast);
         text_sprites[3].SetOpacity(opacity_ast);
     }
     else if (phase_id == 2) {
+        text_sprites[0].SetX(sx);
         orig_offset = char_f_w + char_a_w + char_s_w + char_t_w + space_w;
         target_offset = char_f_w;
         smooth = ease_in_out(progress);
         current_offset = orig_offset - (orig_offset - target_offset) * smooth;
-        x_pos = start_x + current_offset;
+        x_pos = sx + current_offset;
         for (idx = 5; idx < 13; idx++) {
             text_sprites[idx].SetX(x_pos);
             x_pos += char_widths[idx];
         }
     }
     else if (phase_id == 3) {
+        text_sprites[0].SetX(sx);
+        x_pos = sx + char_f_w;
+        for (idx = 5; idx < 13; idx++) {
+            text_sprites[idx].SetX(x_pos);
+            x_pos += char_widths[idx];
+        }
         opacity_nit = 1.0 - progress;
         text_sprites[6].SetOpacity(opacity_nit);
         text_sprites[7].SetOpacity(opacity_nit);
@@ -176,18 +225,17 @@ fun update_text_positions(phase_id, progress) {
         target_nix_offset = fi_width;
         smooth = ease_in_out(progress);
         current_offset = orig_nix_offset - (orig_nix_offset - target_nix_offset) * smooth;
-        text_sprites[0].SetX(start_x);
-        text_sprites[5].SetX(start_x + char_f_w);
-        x_pos = start_x + current_offset;
+        text_sprites[0].SetX(sx);
+        text_sprites[5].SetX(sx + char_f_w);
+        x_pos = sx + current_offset;
         text_sprites[10].SetX(x_pos); x_pos += char_n_w;
         text_sprites[11].SetX(x_pos); x_pos += char_i_w;
         text_sprites[12].SetX(x_pos);
     }
     else if (phase_id == 5) {
-        // Keep text where phase 4 left it (no re-centering jump)
-        text_sprites[0].SetX(start_x);
-        text_sprites[5].SetX(start_x + char_f_w);
-        x_pos = start_x + char_f_w + char_i_w;
+        text_sprites[0].SetX(sx);
+        text_sprites[5].SetX(sx + char_f_w);
+        x_pos = sx + char_f_w + char_i_w;
         text_sprites[10].SetX(x_pos); x_pos += char_n_w;
         text_sprites[11].SetX(x_pos); x_pos += char_i_w;
         text_sprites[12].SetX(x_pos);
@@ -203,7 +251,7 @@ Plymouth.SetBootProgressFunction(boot_progress_callback);
 
 // ===== ANIMATION REFRESH CALLBACK =====
 fun refresh_callback() {
-    // Logo morphing
+    // Logo opacity (morph between nix and finix logos)
     if (real_time >= logo_morph_start && real_time <= logo_morph_start + logo_morph_duration) {
         progress = (real_time - logo_morph_start) / logo_morph_duration;
         smooth_progress = ease_in_out(progress);
@@ -215,33 +263,44 @@ fun refresh_callback() {
         finix_logo.SetOpacity(1.0);
     }
 
-    // Text animation
+    // Determine current text phase and intra-phase progress
+    cur_phase = -1;
+    cur_progress = 0;
     if (real_time >= text_appear_time && real_time < text_transform_start) {
-        if (phase == 0) {
-            update_text_positions(0, 0);
-            phase = 1;
-        }
+        cur_phase = 0;
     }
     else if (real_time >= text_transform_start) {
         elapsed = real_time - text_transform_start;
         if (elapsed < 0.5) {
-            update_text_positions(1, clamp01(elapsed / 0.5));
+            cur_phase = 1;
+            cur_progress = clamp01(elapsed / 0.5);
         }
         else if (elapsed < 1.0) {
-            update_text_positions(2, clamp01((elapsed - 0.5) / 0.5));
+            cur_phase = 2;
+            cur_progress = clamp01((elapsed - 0.5) / 0.5);
         }
         else if (elapsed < 1.5) {
-            update_text_positions(3, clamp01((elapsed - 1.0) / 0.5));
+            cur_phase = 3;
+            cur_progress = clamp01((elapsed - 1.0) / 0.5);
         }
         else if (elapsed < 2.0) {
-            update_text_positions(4, clamp01((elapsed - 1.5) / 0.5));
+            cur_phase = 4;
+            cur_progress = clamp01((elapsed - 1.5) / 0.5);
         }
         else {
-            if (phase < 5) {
-                update_text_positions(5, 0);
-                phase = 5;
-            }
+            cur_phase = 5;
         }
+    }
+
+    // Recenter composition each frame based on current text extent
+    if (cur_phase >= 0) {
+        cur_extent = get_text_extent(cur_phase, cur_progress);
+        cur_combined = logo_size + logo_text_gap + cur_extent;
+        cur_logo_x = screen_center_x - cur_combined / 2;
+        cur_start_x = cur_logo_x + logo_size + logo_text_gap;
+        nix_logo.SetX(cur_logo_x);
+        finix_logo.SetX(cur_logo_x);
+        update_text_positions(cur_phase, cur_progress, cur_start_x);
     }
 }
 
